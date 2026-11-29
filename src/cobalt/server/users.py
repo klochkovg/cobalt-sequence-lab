@@ -2,8 +2,9 @@
 
 `cobalt-server` keeps `<storage_dir>/users.sqlite3`; `cobalt-admin users ...` manages it, also
 while the server runs. API keys are stored as SHA-256 hashes only: a key is shown once, when it
-is created. Passwords (optional, for a future UI login) are stored as salted scrypt hashes. The schema is versioned with `PRAGMA user_version`; opening a store applies the
-missing migrations.
+is created. Passwords (optional, for a future UI login) are stored as salted scrypt hashes. Each user has one of
+the fixed roles in `ROLES` (`user` by default), an optional email and a description. The schema
+is versioned with `PRAGMA user_version`; opening a store applies the missing migrations.
 
 A seeded default user stands for callers without an account: every caller when authentication
 is off, and callers with a key from `$COBALT_API_KEYS`. It can be renamed, never removed.
@@ -45,6 +46,19 @@ SCRYPT_DKLEN = 32
 # How long a writer waits for another process's lock before failing
 BUSY_TIMEOUT_MS = 5000
 
+
+@dataclass(frozen=True, slots=True)
+class Role:
+    """A role of the server's users; the roles and their ids are fixed."""
+
+    id: int
+    name: str
+
+
+# The predefined roles; their ids are stored in users.role_id, so they never change
+ROLES: tuple[Role, ...] = (Role(1, "admin"), Role(2, "user"), Role(3, "guest"))
+DEFAULT_ROLE_ID = 2
+
 # Statements of each schema version; MIGRATIONS[n] upgrades version n to n + 1. Never edit a
 # released entry: append a new one.
 MIGRATIONS: tuple[tuple[str, ...], ...] = (
@@ -68,10 +82,25 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
     # 1 -> 2: optional password; NULL means the user has none
     ("ALTER TABLE users ADD COLUMN password_hash TEXT",),
+    # 2 -> 3: roles; email and description of a user
+    (
+        "CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
+        "INSERT INTO roles (id, name) VALUES "
+        + ", ".join(f"({role.id}, '{role.name}')" for role in ROLES),
+        "ALTER TABLE users ADD COLUMN email TEXT",
+        "ALTER TABLE users ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+        f"""ALTER TABLE users ADD COLUMN role_id INTEGER NOT NULL DEFAULT {DEFAULT_ROLE_ID}
+            REFERENCES roles(id)""",
+    ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
-_USER_COLUMNS = "users.id, users.name, users.created_at, users.is_default"
+_USER_COLUMNS = (
+    "users.id, users.name, users.created_at, users.is_default, users.email, users.description, "
+    "roles.id AS role_id, roles.name AS role_name"
+)
+# Users joined with their roles, for the queries that build User objects
+_USERS_FROM = "users JOIN roles ON roles.id = users.role_id"
 
 
 def users_db_path(config: ServerConfig) -> Path:
@@ -91,6 +120,9 @@ class User:
     name: str
     created_at: datetime
     is_default: bool
+    email: str | None
+    description: str
+    role: Role
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> User:
@@ -99,6 +131,9 @@ class User:
             name=row["name"],
             created_at=datetime.fromisoformat(row["created_at"]),
             is_default=bool(row["is_default"]),
+            email=row["email"],
+            description=row["description"],
+            role=Role(row["role_id"], row["role_name"]),
         )
 
 
@@ -194,10 +229,12 @@ class UserStore:
         self._conn.row_factory = sqlite3.Row
         try:
             self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-            self._conn.execute("PRAGMA foreign_keys = ON")
             if path is not None:
                 self._conn.execute("PRAGMA journal_mode = WAL")
+            # Migrations run with foreign keys off (SQLite's procedure for schema changes: e.g.
+            # ADD COLUMN ... REFERENCES with a default is refused while they are on)
             self._migrate()
+            self._conn.execute("PRAGMA foreign_keys = ON")
         except sqlite3.Error as exc:
             self._conn.close()
             raise UserStoreError(f"could not open user store {path}: {exc}") from None
@@ -223,6 +260,8 @@ class UserStore:
                 for statement in MIGRATIONS[step]:
                     self._conn.execute(statement)
             if version < SCHEMA_VERSION:
+                if self._conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise UserStoreError(f"{self._where}: migration broke a foreign key")
                 self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 log.info("%s: schema version %d -> %d", self._where, version, SCHEMA_VERSION)
             self._conn.execute("COMMIT")
@@ -239,7 +278,7 @@ class UserStore:
         """Return the default user, who stands for callers without an account."""
         with self._lock:
             row = self._conn.execute(
-                f"SELECT {_USER_COLUMNS} FROM users WHERE is_default = 1"
+                f"SELECT {_USER_COLUMNS} FROM {_USERS_FROM} WHERE is_default = 1"
             ).fetchone()
         if row is None:
             raise UserStoreError(f"{self._where}: the default user is missing")
@@ -249,11 +288,17 @@ class UserStore:
         """Return the user owning API key `key`, or None if no user has it."""
         with self._lock:
             row = self._conn.execute(
-                f"SELECT {_USER_COLUMNS} FROM users "
+                f"SELECT {_USER_COLUMNS} FROM {_USERS_FROM} "
                 "JOIN api_keys ON api_keys.user_id = users.id WHERE api_keys.key_hash = ?",
                 (hash_key(key),),
             ).fetchone()
         return None if row is None else User.from_row(row)
+
+    def roles(self) -> list[Role]:
+        """Return the roles of the store, by id."""
+        with self._lock:
+            rows = self._conn.execute("SELECT id, name FROM roles ORDER BY id").fetchall()
+        return [Role(row["id"], row["name"]) for row in rows]
 
     def has_keys(self) -> bool:
         """Return True if any user has an API key."""
@@ -264,7 +309,8 @@ class UserStore:
         """Return the user called `name`, or None if there is none."""
         with self._lock:
             row = self._conn.execute(
-                f"SELECT {_USER_COLUMNS} FROM users WHERE name = ?", (name.strip(),)
+                f"SELECT {_USER_COLUMNS} FROM {_USERS_FROM} WHERE users.name = ?",
+                (name.strip(),),
             ).fetchone()
         return None if row is None else User.from_row(row)
 
@@ -308,7 +354,7 @@ class UserStore:
         """Return all users by name, with the hints of their keys."""
         with self._lock:
             users = self._conn.execute(
-                f"SELECT {_USER_COLUMNS}, users.password_hash FROM users ORDER BY name"
+                f"SELECT {_USER_COLUMNS}, users.password_hash FROM {_USERS_FROM} ORDER BY users.name"
             ).fetchall()
             hints: dict[int, list[str]] = {}
             for row in self._conn.execute("SELECT user_id, hint FROM api_keys ORDER BY id"):
@@ -375,7 +421,8 @@ class UserStore:
         """Return user `name` if `password` is its password, else None (also without one)."""
         with self._lock:
             row = self._conn.execute(
-                f"SELECT {_USER_COLUMNS}, users.password_hash FROM users WHERE name = ?",
+                f"SELECT {_USER_COLUMNS}, users.password_hash FROM {_USERS_FROM} "
+                "WHERE users.name = ?",
                 (name.strip(),),
             ).fetchone()
         if row is None or row["password_hash"] is None:

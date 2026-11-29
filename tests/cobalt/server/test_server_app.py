@@ -817,7 +817,14 @@ def test_api_key_auth_guards_processing_endpoints():
 def test_me():
     resp = TestClient(build_app()).get("/api/me")
     assert resp.status_code == 200
-    assert resp.json() == {"name": "lab user"}
+    assert resp.json() == {
+        "id": 1,
+        "name": "lab user",
+        "email": None,
+        "description": "",
+        "role_id": 2,
+        "role": {"id": 2, "name": "user"},
+    }
 
 
 def test_me_requires_api_key():
@@ -830,22 +837,29 @@ def test_me_requires_api_key():
     assert client.get("/api/me", headers={"X-API-Key": "wrong"}).status_code == 401
     resp = client.get("/api/me", headers={"X-API-Key": "k1"})
     assert resp.status_code == 200
-    assert resp.json() == {"name": "lab user"}
+    assert resp.json()["name"] == "lab user"
 
 
 def test_me_user_key():
     users = UserStore()
     _, key = users.add_user("Ada Lovelace")
     client = TestClient(build_app(auth=ApiKeyAuth(["k1"], users), users=users))
-    assert client.get("/api/me", headers={"X-API-Key": key}).json() == {"name": "Ada Lovelace"}
+    assert client.get("/api/me", headers={"X-API-Key": key}).json() == {
+        "id": 2,
+        "name": "Ada Lovelace",
+        "email": None,
+        "description": "",
+        "role_id": 2,
+        "role": {"id": 2, "name": "user"},
+    }
     # A shared key has no user: the default user answers
-    assert client.get("/api/me", headers={"X-API-Key": "k1"}).json() == {"name": "lab user"}
+    assert client.get("/api/me", headers={"X-API-Key": "k1"}).json()["name"] == "lab user"
 
 
 def test_me_renamed_default_user():
     users = UserStore()
     users.rename_user("lab user", "Lab")
-    assert TestClient(build_app(users=users)).get("/api/me").json() == {"name": "Lab"}
+    assert TestClient(build_app(users=users)).get("/api/me").json()["name"] == "Lab"
 
 
 def test_me_other_methods_not_allowed():

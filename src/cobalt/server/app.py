@@ -62,10 +62,33 @@ NORMALIZE_HEADERS = [
 ]
 
 
-class Me(BaseModel):
-    """The current user, as `GET /me` returns it."""
+class RoleOut(BaseModel):
+    """A role, as part of the `GET /me` answer."""
 
+    id: int
     name: str
+
+
+class Me(BaseModel):
+    """The current user with its role, as `GET /me` returns it."""
+
+    id: int
+    name: str
+    email: str | None
+    description: str
+    role_id: int
+    role: RoleOut
+
+    @classmethod
+    def from_user(cls, user: User) -> Me:
+        return cls(
+            id=user.id,
+            name=user.name,
+            email=user.email,
+            description=user.description,
+            role_id=user.role.id,
+            role=RoleOut(id=user.role.id, name=user.role.name),
+        )
 
 
 class FoldRequest(BaseModel):
@@ -129,7 +152,7 @@ def build_app(
     new in-memory one. `/runs` and `/runs/{run_id}` answer from it; `/foldrna` and `/run` are
     stubs that answer 501 Not Implemented for now.
     `users` is the user store (`app.state.users`); by default a new in-memory one. `/me` answers
-    the user that `auth` authenticated, or the store's default user for a caller without an
+    the record and role of the user that `auth` authenticated, or the store's default user for a caller without an
     account (any caller when `auth` is None).
     """
     prefix = normalize_api_prefix(api_prefix)
@@ -185,7 +208,7 @@ def build_app(
         caller: User | None = Depends(caller_dependency),  # noqa: B008
     ) -> Me:
         user = caller if caller is not None else store.default_user()
-        return Me(name=user.name)
+        return Me.from_user(user)
 
     @api.post("/stats", response_model=list[StatsRow])
     def stats(

@@ -7,7 +7,9 @@ from cobalt.server.users import (
     DEFAULT_USER_NAME,
     KEY_PREFIX,
     MIGRATIONS,
+    ROLES,
     SCHEMA_VERSION,
+    Role,
     UserStore,
     UserStoreError,
     hash_key,
@@ -277,9 +279,48 @@ def test_version_1_store_is_upgraded(db_path):
     assert store.check_password("ada", PASSWORD) is not None
     store.close()
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
     conn.close()
 
 
 def test_users_db_path(tmp_path):
     assert users_db_path(ServerConfig(storage_dir=tmp_path)) == tmp_path / "users.sqlite3"
+
+
+def test_roles_are_seeded():
+    store = UserStore()
+    assert store.roles() == [Role(1, "admin"), Role(2, "user"), Role(3, "guest")]
+    assert store.roles() == list(ROLES)
+    store.close()
+
+
+def test_users_have_user_role_and_empty_profile():
+    store = UserStore()
+    _, key = store.add_user("ada")
+    for user in (store.default_user(), store.get("ada"), store.user_for_key(key)):
+        assert user.role == Role(2, "user")
+        assert user.email is None
+        assert user.description == ""
+    assert [info.user.role.name for info in store.list_users()] == ["user", "user"]
+    store.close()
+
+
+def test_version_2_store_is_upgraded(db_path):
+    # A store written before roles existed
+    with sqlite3.connect(db_path) as conn:
+        for migration in MIGRATIONS[:2]:
+            for statement in migration:
+                conn.execute(statement)
+        conn.execute(
+            "INSERT INTO users (name, created_at) VALUES ('ada', '2026-01-01T00:00:00+00:00')"
+        )
+        conn.execute("PRAGMA user_version = 2")
+    conn.close()
+    store = UserStore(db_path)
+    assert store.roles() == list(ROLES)
+    assert store.get("ada").role == Role(2, "user")
+    assert store.default_user().role == Role(2, "user")
+    store.close()
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    conn.close()

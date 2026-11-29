@@ -306,7 +306,7 @@ def test_main_and_admin_share_home(monkeypatch, uvicorn_calls, tmp_path, capsys)
     monkeypatch.chdir(tmp_path / "cwd")
     assert main(["--auth", "api-key"]) == 0
     ((app, _),) = uvicorn_calls
-    assert TestClient(app).get("/api/me", headers={"X-API-Key": key}).json() == {"name": "ada"}
+    assert TestClient(app).get("/api/me", headers={"X-API-Key": key}).json()["name"] == "ada"
 
 
 def test_main_serves_user_keys(monkeypatch, uvicorn_calls, capsys):
@@ -317,11 +317,11 @@ def test_main_serves_user_keys(monkeypatch, uvicorn_calls, capsys):
     ((app, _),) = uvicorn_calls
     client = TestClient(app)
     assert client.get("/api/me").status_code == 401
-    assert client.get("/api/me", headers={"X-API-Key": key}).json() == {"name": "ada"}
+    assert client.get("/api/me", headers={"X-API-Key": key}).json()["name"] == "ada"
 
 
 def test_main_no_auth_me_is_default_user(uvicorn_calls):
     assert users_main("rename", "lab user", "Lab") == 0
     assert main([]) == 0
     ((app, _),) = uvicorn_calls
-    assert TestClient(app).get("/api/me").json() == {"name": "Lab"}
+    assert TestClient(app).get("/api/me").json()["name"] == "Lab"
