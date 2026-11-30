@@ -32,8 +32,8 @@ def test_add_without_password_and_list(capsys):
     out = capsys.readouterr().out
     assert "lab user (default)" in out
     rows = [line.split() for line in out.splitlines()]
-    assert rows[0] == ["NAME", "KEYS", "PASSWORD", "CREATED"]
-    assert rows[1][:3] == ["ada", f"{key[:12]}...", "-"]
+    assert rows[0] == ["NAME", "ROLE", "KEYS", "PASSWORD", "EMAIL", "CREATED"]
+    assert rows[1][:5] == ["ada", "user", f"{key[:12]}...", "-", "-"]
 
 
 def test_add_with_password_on_terminal(terminal, capsys):
@@ -42,7 +42,7 @@ def test_add_with_password_on_terminal(terminal, capsys):
     assert capsys.readouterr().out.strip().startswith("cobalt_")
     assert store().check_password("ada", PASSWORD).name == "ada"
     assert users_main("list") == 0
-    assert capsys.readouterr().out.splitlines()[1].split()[2] == "yes"
+    assert capsys.readouterr().out.splitlines()[1].split()[3] == "yes"
 
 
 def test_add_with_password_from_stdin(stdin):
@@ -133,6 +133,11 @@ def test_rename_and_remove(capsys):
         (("add", " ", "--no-password"), "must not be empty"),
         (("rotate-key", "nobody"), "no such user: nobody"),
         (("rotate-key", "lab user"), "default user can't have API keys"),
+        (("set", "ada"), "nothing to change"),
+        (("set", "nobody", "--role", "guest"), "no such user: nobody"),
+        (("set", "lab user", "--email", "not-an-email"), "invalid email: not-an-email"),
+        (("add", "bob", "--no-password", "--email", "a b@lab.org"), "invalid email"),
+        (("add", "bob", "--no-password", "--description", "x" * 501), "longer than 500"),
     ],
 )
 def test_errors(caplog, args, message):
@@ -187,3 +192,42 @@ def test_version(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out == f"cobalt-admin {__version__}\n"
+
+
+def test_add_with_role_email_description(capsys):
+    args = ("--role", "admin", "--email", "ada@lab.org", "--description", "PI")
+    assert users_main("add", "ada", "--no-password", *args) == 0
+    user = store().get("ada")
+    assert (user.role.name, user.email, user.description) == ("admin", "ada@lab.org", "PI")
+    capsys.readouterr()
+    assert users_main("list") == 0
+    row = next(line.split() for line in capsys.readouterr().out.splitlines() if "ada" in line)
+    assert row[:2] == ["ada", "admin"]
+    assert row[4] == "ada@lab.org"
+
+
+def test_set(capsys):
+    assert users_main("add", "ada", "--no-password", "--email", "ada@lab.org") == 0
+    assert users_main("set", "ada", "--role", "guest", "--description", "visitor") == 0
+    user = store().get("ada")
+    assert (user.role.name, user.email, user.description) == ("guest", "ada@lab.org", "visitor")
+    assert users_main("set", "ada", "--email", "", "--description", "") == 0
+    user = store().get("ada")
+    assert (user.role.name, user.email, user.description) == ("guest", None, "")
+
+
+def test_set_default_user():
+    assert users_main("set", "lab user", "--role", "guest") == 0
+    assert store().default_user().role.name == "guest"
+
+
+def test_unknown_role_is_a_usage_error():
+    with pytest.raises(SystemExit) as exc:
+        users_main("add", "ada", "--no-password", "--role", "bogus")
+    assert exc.value.code == 2
+
+
+def test_roles(capsys):
+    assert users_main("roles") == 0
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert rows == [["ID", "NAME"], ["1", "admin"], ["2", "user"], ["3", "guest"]]

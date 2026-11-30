@@ -1,4 +1,7 @@
-"""`cobalt-admin users ...`: manage the users, passwords and API keys of the server's user store.
+"""`cobalt-admin users ...`: manage the users of the server's user store.
+
+Users have API keys, an optional password, a role (`users roles` lists them), an optional email
+and a description.
 
 The commands work on the store file directly, also while the server runs. A password is never
 taken from a flag (flags are visible in `ps`): it is asked for on a terminal, or read from stdin
@@ -11,10 +14,12 @@ import argparse
 import getpass
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from cobalt.server.config import ServerConfig
 from cobalt.server.users import (
+    ROLES,
     USERS_DB_FILENAME,
     UserInfo,
     UserStore,
@@ -26,12 +31,26 @@ from cobalt.server.users import (
 log = logging.getLogger(__name__)
 
 
+def _add_profile_options(parser: argparse.ArgumentParser, *, for_add: bool) -> None:
+    """Add the --role, --email and --description options of `add` and `set`."""
+    clears = "" if for_add else '; "" removes it'
+    parser.add_argument(
+        "--role",
+        choices=[role.name for role in ROLES],
+        help="Role of the user" + (" (default: user)" if for_add else ""),
+    )
+    parser.add_argument("--email", help=f"Email address{clears}")
+    parser.add_argument("--description", help=f"Free-text description{clears}")
+
+
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `users` command and its actions."""
     users = commands.add_parser(
         "users",
-        help="Manage users, passwords and API keys",
-        description=f"Manage the users, passwords and API keys in <storage-dir>/{USERS_DB_FILENAME}",
+        help="Manage users, roles, passwords and API keys",
+        description=(
+            f"Manage the users, roles, passwords and API keys in <storage-dir>/{USERS_DB_FILENAME}"
+        ),
     )
     users.set_defaults(run=run)
     actions = users.add_subparsers(dest="users_command", required=True, metavar="ACTION")
@@ -45,6 +64,13 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--password-stdin", action="store_true", help="Read the password from stdin (one line)"
     )
     add_source.add_argument("--no-password", action="store_true", help="Add the user without one")
+    _add_profile_options(add, for_add=True)
+
+    set_ = actions.add_parser(
+        "set", help="Change the role, email or description of a user (also the default user)"
+    )
+    set_.add_argument("name", help="User name")
+    _add_profile_options(set_, for_add=False)
 
     passwd = actions.add_parser("passwd", help="Change a user's password")
     passwd.add_argument("name", help="User name")
@@ -59,7 +85,10 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     rotate.add_argument("name", help="User name")
 
-    actions.add_parser("list", help="List users, the start of their API keys, passwords")
+    actions.add_parser(
+        "list", help="List users: role, the start of their API keys, password, email"
+    )
+    actions.add_parser("roles", help="List the roles a user can have")
     rename = actions.add_parser("rename", help="Rename a user (also the default user)")
     rename.add_argument("old", help="Current name")
     rename.add_argument("new", help="New name")
@@ -69,16 +98,23 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
 def format_users(infos: list[UserInfo]) -> str:
     """Return the `users list` table."""
-    rows = [("NAME", "KEYS", "PASSWORD", "CREATED")]
+    rows = [("NAME", "ROLE", "KEYS", "PASSWORD", "EMAIL", "CREATED")]
     for info in infos:
-        name = info.user.name + (" (default)" if info.user.is_default else "")
+        user = info.user
+        name = user.name + (" (default)" if user.is_default else "")
         keys = ", ".join(f"{hint}..." for hint in info.key_hints) or "-"
         password = "yes" if info.has_password else "-"
-        rows.append((name, keys, password, info.user.created_at.isoformat(timespec="seconds")))
-    widths = [max(len(row[i]) for row in rows) for i in range(3)]
+        created = user.created_at.isoformat(timespec="seconds")
+        rows.append((name, user.role.name, keys, password, user.email or "-", created))
+    return _format_table(rows)
+
+
+def _format_table(rows: Sequence[Sequence[str]]) -> str:
+    """Return `rows` as columns two spaces apart; the last column isn't padded."""
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]) - 1)]
     return "\n".join(
-        "  ".join(f"{cell:<{width}}" for cell, width in zip(row[:3], widths, strict=True))
-        + f"  {row[3]}"
+        "  ".join(f"{cell:<{width}}" for cell, width in zip(row[:-1], widths, strict=True))
+        + f"  {row[-1]}"
         for row in rows
     )
 
@@ -130,7 +166,13 @@ def _run_action(args: argparse.Namespace, store: UserStore) -> None:
         if store.get(args.name) is not None:
             raise UserStoreError(f"user already exists: {args.name.strip()}")
         password = None if args.no_password else read_password(args.password_stdin)
-        user, key = store.add_user(args.name, password)
+        user, key = store.add_user(
+            args.name,
+            password,
+            role=args.role,
+            email=args.email,
+            description=args.description or "",
+        )
         _show_key(user.name, key)
     elif command == "passwd":
         # Checked before asking for the password; set_password checks again
@@ -143,8 +185,13 @@ def _run_action(args: argparse.Namespace, store: UserStore) -> None:
         store.set_password(account.name, password)
     elif command == "rotate-key":
         _show_key(args.name.strip(), store.rotate_key(args.name))
+    elif command == "set":
+        store.update_user(args.name, role=args.role, email=args.email, description=args.description)
     elif command == "list":
         sys.stdout.write(format_users(store.list_users()) + "\n")
+    elif command == "roles":
+        rows = [("ID", "NAME")] + [(str(role.id), role.name) for role in store.roles()]
+        sys.stdout.write(_format_table(rows) + "\n")
     elif command == "rename":
         store.rename_user(args.old, args.new)
     elif command == "remove":

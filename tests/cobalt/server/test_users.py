@@ -14,6 +14,7 @@ from cobalt.server.users import (
     UserStoreError,
     hash_key,
     hash_password,
+    role_by_name,
     users_db_path,
     verify_password,
 )
@@ -324,3 +325,55 @@ def test_version_2_store_is_upgraded(db_path):
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.close()
+
+
+def test_role_by_name():
+    assert role_by_name("admin") == Role(1, "admin")
+    with pytest.raises(UserStoreError, match=r"unknown role: root \(choose from admin, user"):
+        role_by_name("root")
+
+
+def test_add_user_with_profile():
+    store = UserStore()
+    user, _ = store.add_user("ada", role="admin", email=" ada@lab.org ", description=" PI ")
+    assert (user.role, user.email, user.description) == (Role(1, "admin"), "ada@lab.org", "PI")
+    store.close()
+
+
+def test_update_user():
+    store = UserStore()
+    store.add_user("ada", email="ada@lab.org", description="PI")
+    user = store.update_user("ada", role="guest")
+    assert (user.role.name, user.email, user.description) == ("guest", "ada@lab.org", "PI")
+    user = store.update_user("ada", email="a@b.c", description="")
+    assert (user.role.name, user.email, user.description) == ("guest", "a@b.c", "")
+    user = store.update_user("ada", role="admin", email=" ")
+    assert (user.role.name, user.email, user.description) == ("admin", None, "")
+    assert store.update_user(DEFAULT_USER_NAME, role="guest").role.name == "guest"
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({}, "nothing to change"),
+        ({"role": "root"}, "unknown role: root"),
+        ({"email": "no-at-sign"}, "invalid email"),
+        ({"email": "a@b@c"}, "invalid email"),
+        ({"email": "@lab.org"}, "invalid email"),
+        ({"email": "ada@"}, "invalid email"),
+        ({"email": "a" * 250 + "@lab.org"}, "invalid email"),
+        ({"description": "x" * 501}, "longer than 500"),
+    ],
+)
+def test_update_user_errors(kwargs, message):
+    store = UserStore()
+    store.add_user("ada")
+    with pytest.raises(UserStoreError, match=message):
+        store.update_user("ada", **kwargs)
+    store.close()
+
+
+def test_update_unknown_user():
+    with pytest.raises(UserStoreError, match="no such user: nobody"):
+        UserStore().update_user("nobody", role="admin")

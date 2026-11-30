@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 USERS_DB_FILENAME = "users.sqlite3"
 DEFAULT_USER_NAME = "lab user"
 MAX_NAME_LENGTH = 100
+MAX_EMAIL_LENGTH = 254
+MAX_DESCRIPTION_LENGTH = 500
 KEY_PREFIX = "cobalt_"
 # Characters of a key shown by `users list`: the prefix and a few random ones
 KEY_HINT_LENGTH = 12
@@ -207,6 +209,40 @@ def _clean_name(name: str) -> str:
     return cleaned
 
 
+def role_by_name(name: str) -> Role:
+    """Return the role called `name`; raise UserStoreError if there is none."""
+    for role in ROLES:
+        if role.name == name:
+            return role
+    choices = ", ".join(role.name for role in ROLES)
+    raise UserStoreError(f"unknown role: {name} (choose from {choices})")
+
+
+def _clean_email(email: str) -> str | None:
+    """Return `email` stripped, or None for a blank one (no email)."""
+    cleaned = email.strip()
+    if not cleaned:
+        return None
+    local, at, domain = cleaned.partition("@")
+    if (
+        not at
+        or not local
+        or not domain
+        or "@" in domain
+        or any(char.isspace() for char in cleaned)
+        or len(cleaned) > MAX_EMAIL_LENGTH
+    ):
+        raise UserStoreError(f"invalid email: {cleaned}")
+    return cleaned
+
+
+def _clean_description(description: str) -> str:
+    cleaned = description.strip()
+    if len(cleaned) > MAX_DESCRIPTION_LENGTH:
+        raise UserStoreError(f"description is longer than {MAX_DESCRIPTION_LENGTH} characters")
+    return cleaned
+
+
 class UserStore:
     """Users and API keys of the server; safe to use from several threads.
 
@@ -314,12 +350,24 @@ class UserStore:
             ).fetchone()
         return None if row is None else User.from_row(row)
 
-    def add_user(self, name: str, password: str | None = None) -> tuple[User, str]:
+    def add_user(
+        self,
+        name: str,
+        password: str | None = None,
+        *,
+        role: str | None = None,
+        email: str | None = None,
+        description: str = "",
+    ) -> tuple[User, str]:
         """Create user `name` with a new API key and an optional password; return user and key.
 
-        The key is not stored, only its hash: this is the one chance to show it.
+        `role` is a role name (default `user`); `email` None or blank means no email. The key
+        is not stored, only its hash: this is the one chance to show it.
         """
         name = _clean_name(name)
+        role_id = DEFAULT_ROLE_ID if role is None else role_by_name(role).id
+        clean_email = None if email is None else _clean_email(email)
+        clean_description = _clean_description(description)
         password_hash = None
         if password is not None:
             check_password_policy(password)
@@ -330,8 +378,10 @@ class UserStore:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 cursor = self._conn.execute(
-                    "INSERT INTO users (name, created_at, password_hash) VALUES (?, ?, ?)",
-                    (name, now, password_hash),
+                    "INSERT INTO users "
+                    "(name, created_at, password_hash, role_id, email, description) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (name, now, password_hash, role_id, clean_email, clean_description),
                 )
                 self._conn.execute(
                     "INSERT INTO api_keys (user_id, key_hash, hint, created_at) "
@@ -382,6 +432,43 @@ class UserStore:
         user = self.get(new)
         assert user is not None
         return user
+
+    def update_user(
+        self,
+        name: str,
+        *,
+        role: str | None = None,
+        email: str | None = None,
+        description: str | None = None,
+    ) -> User:
+        """Change the role, email or description of user `name` and return it.
+
+        None leaves a field as it is; a blank `email` removes it. The default user can be
+        changed too: its role is the role of callers without an account.
+        """
+        changes: dict[str, object] = {}
+        if role is not None:
+            changes["role_id"] = role_by_name(role).id
+        if email is not None:
+            changes["email"] = _clean_email(email)
+        if description is not None:
+            changes["description"] = _clean_description(description)
+        if not changes:
+            raise UserStoreError("nothing to change: give a role, an email or a description")
+        user = self.get(name)
+        if user is None:
+            raise UserStoreError(f"no such user: {name.strip()}")
+        # The column names come from the fixed keys above, never from the caller
+        assignments = ", ".join(f"{column} = ?" for column in changes)
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE users SET {assignments} WHERE id = ?", (*changes.values(), user.id)
+            )
+        fields = ", ".join("role" if column == "role_id" else column for column in changes)
+        log.info("updated user %s: %s", user.name, fields)
+        updated = self.get(user.name)
+        assert updated is not None
+        return updated
 
     def remove_user(self, name: str) -> None:
         """Remove user `name` and its API keys; the default user can't be removed."""

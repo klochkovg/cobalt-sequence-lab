@@ -218,16 +218,19 @@ or `docker exec`). It works on the server's files directly, also while the serve
 needs no `server` extra. It finds the files like `cobalt-server` (`--home`, `--config`,
 `--storage-dir` before the command, or `COBALT_SERVER_HOME`).
 
-The server keeps its users, passwords and API keys in a SQLite file,
+The server keeps its users, roles, passwords and API keys in a SQLite file,
 `<storage_dir>/users.sqlite3` (created at startup or by the first `cobalt-admin users` command):
 
 ```bash
 cobalt-admin paths                       # config file, storage, user store, runs directory
 cobalt-admin users add ada               # asks for a password; prints the new API key, only once
 cobalt-admin users add bot --no-password # API key only
+cobalt-admin users add eve --role admin --email eve@lab.org --description "PI"
+cobalt-admin users set ada --role guest  # change --role, --email, --description; "" clears email
+cobalt-admin users roles                 # the roles: admin, user, guest
 cobalt-admin users passwd ada            # change the password (asked twice); --clear removes it
 cobalt-admin users rotate-key ada        # revoke ada's keys and print a new one, only once
-cobalt-admin users list                  # names, the start of each key, password set, created
+cobalt-admin users list                  # name, role, start of each key, password, email, created
 cobalt-admin users rename ada "Ada Lovelace"
 cobalt-admin users remove "Ada Lovelace" # also deletes its keys
 
@@ -238,10 +241,14 @@ printf '%s\n' "$PW" | ssh lab-a cobalt-admin users passwd ada --password-stdin
 - Keys are stored as SHA-256 hashes only; a lost key can't be recovered (`users rotate-key`).
 - Passwords (at least 8 characters) are stored as salted scrypt hashes. They are not used by the
   API yet (it authenticates with API keys); they are ready for a UI login.
+- Each user has one of the fixed roles `admin`, `user` (the default) or `guest`, an optional
+  email and a description. Roles are not enforced yet: every authenticated caller may call
+  every endpoint.
 - With `--auth api-key`, a user's key authenticates as that user, and `GET /api/me` returns its
-  name. Shared keys from `$COBALT_API_KEYS` keep working without an account.
+  record and role. Shared keys from `$COBALT_API_KEYS` keep working without an account.
 - A default user, `lab user`, stands for callers without an account: everyone with `--auth none`,
-  and shared-key callers. It can be renamed (`users rename "lab user" NAME`), not removed.
+  and shared-key callers. It can be renamed (`users rename "lab user" NAME`) and given another
+  role (`users set "lab user" --role guest`), not removed.
 - `--auth api-key` needs at least one user key or shared key to start.
 
 # Logging

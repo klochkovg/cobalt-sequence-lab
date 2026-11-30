@@ -325,3 +325,18 @@ def test_main_no_auth_me_is_default_user(uvicorn_calls):
     assert main([]) == 0
     ((app, _),) = uvicorn_calls
     assert TestClient(app).get("/api/me").json()["name"] == "Lab"
+
+
+def test_admin_set_shows_in_me(monkeypatch, uvicorn_calls, capsys):
+    monkeypatch.delenv(API_KEYS_ENV, raising=False)
+    assert users_main("add", "ada", "--no-password") == 0
+    key = capsys.readouterr().out.strip()
+    assert users_main("set", "ada", "--role", "admin", "--email", "ada@lab.org") == 0
+    assert main(["--auth", "api-key"]) == 0
+    ((app, _),) = uvicorn_calls
+    me = TestClient(app).get("/api/me", headers={"X-API-Key": key}).json()
+    assert (me["role_id"], me["role"], me["email"]) == (
+        1,
+        {"id": 1, "name": "admin"},
+        "ada@lab.org",
+    )
