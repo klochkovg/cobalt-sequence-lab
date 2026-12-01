@@ -18,6 +18,7 @@ def test_default_paths(capsys, admin_cwd):
         "storage_dir": str(home),
         "users_db": str(home / "users.sqlite3"),
         "runs_dir": str(home / "runs"),
+        "pipelines_dir": str(home / "pipelines"),
     }
 
 

@@ -185,7 +185,7 @@ def test_unusable_store(caplog):
     USERS_DB.parent.mkdir()
     USERS_DB.write_text("not a database " * 100)
     assert users_main("list") == 1
-    assert "could not open user store" in caplog.text
+    assert "could not open database" in caplog.text
 
 
 def test_version(capsys):

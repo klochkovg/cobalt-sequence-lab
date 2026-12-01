@@ -3,13 +3,9 @@ import sqlite3
 import pytest
 
 from cobalt.server.config import ServerConfig
+from cobalt.server.db import DEFAULT_USER_NAME, MIGRATIONS, ROLES, SCHEMA_VERSION, Role
 from cobalt.server.users import (
-    DEFAULT_USER_NAME,
     KEY_PREFIX,
-    MIGRATIONS,
-    ROLES,
-    SCHEMA_VERSION,
-    Role,
     UserStore,
     UserStoreError,
     hash_key,
@@ -163,7 +159,7 @@ def test_newer_schema_refused(db_path):
 
 def test_unreadable_file_refused(db_path):
     db_path.write_text("not a database " * 100)
-    with pytest.raises(UserStoreError, match="could not open user store"):
+    with pytest.raises(UserStoreError, match="could not open database"):
         UserStore(db_path)
 
 
@@ -280,7 +276,7 @@ def test_version_1_store_is_upgraded(db_path):
     assert store.check_password("ada", PASSWORD) is not None
     store.close()
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 4
     conn.close()
 
 

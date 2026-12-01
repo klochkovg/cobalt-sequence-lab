@@ -14,9 +14,9 @@ import argparse
 import getpass
 import logging
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 
+from cobalt.server.admin.table import format_table
 from cobalt.server.config import ServerConfig
 from cobalt.server.users import (
     ROLES,
@@ -106,17 +106,7 @@ def format_users(infos: list[UserInfo]) -> str:
         password = "yes" if info.has_password else "-"
         created = user.created_at.isoformat(timespec="seconds")
         rows.append((name, user.role.name, keys, password, user.email or "-", created))
-    return _format_table(rows)
-
-
-def _format_table(rows: Sequence[Sequence[str]]) -> str:
-    """Return `rows` as columns two spaces apart; the last column isn't padded."""
-    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]) - 1)]
-    return "\n".join(
-        "  ".join(f"{cell:<{width}}" for cell, width in zip(row[:-1], widths, strict=True))
-        + f"  {row[-1]}"
-        for row in rows
-    )
+    return format_table(rows)
 
 
 def read_password(from_stdin: bool) -> str:
@@ -191,7 +181,7 @@ def _run_action(args: argparse.Namespace, store: UserStore) -> None:
         sys.stdout.write(format_users(store.list_users()) + "\n")
     elif command == "roles":
         rows = [("ID", "NAME")] + [(str(role.id), role.name) for role in store.roles()]
-        sys.stdout.write(_format_table(rows) + "\n")
+        sys.stdout.write(format_table(rows) + "\n")
     elif command == "rename":
         store.rename_user(args.old, args.new)
     elif command == "remove":

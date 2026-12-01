@@ -222,7 +222,7 @@ The server keeps its users, roles, passwords and API keys in a SQLite file,
 `<storage_dir>/users.sqlite3` (created at startup or by the first `cobalt-admin users` command):
 
 ```bash
-cobalt-admin paths                       # config file, storage, user store, runs directory
+cobalt-admin paths                       # config file, storage, user store, runs and pipelines dirs
 cobalt-admin users add ada               # asks for a password; prints the new API key, only once
 cobalt-admin users add bot --no-password # API key only
 cobalt-admin users add eve --role admin --email eve@lab.org --description "PI"
@@ -596,6 +596,30 @@ running when the server stopped is marked `failed` ("interrupted: server stopped
 
 Nothing executes runs yet (`POST /api/run` answers 501), so the registry only lists the runs
 already stored.
+
+### Registered pipelines
+
+The server keeps a registry of pipelines, so a definition can be stored once and then found by
+its name and version. Each registered pipeline is a row in the server database
+(`<storage_dir>/users.sqlite3`, table `pipelines`) and a file at
+`<storage_dir>/pipelines/<name>/<version>/pipeline.yaml`. The row holds the file's path, relative to the
+pipelines directory, and its SHA-256, which is checked whenever the definition is read. The name and
+version come from the definition's `pipeline:` header. They must be plain directory names
+(letters, digits, `.`, `_`, `-`). A registered version never changes: remove it to register it
+again.
+
+```bash
+cobalt-admin pipelines add pipeline.yaml               # validate and register; prints the stored path
+cobalt-admin pipelines list                            # NAME, VERSION, CREATED, BY, DESCRIPTION
+cobalt-admin pipelines show fold-rna-from-fasta 0.1.0  # print the definition
+cobalt-admin pipelines remove fold-rna-from-fasta 0.1.0
+```
+
+- `GET /api/pipelines`: all registered pipelines, by name and version.
+- `GET /api/pipelines/{name}/{version}`: one pipeline with its definition text, or 404.
+- `POST /api/pipelines` with `{"pipeline": "<YAML text>"}`: register a pipeline. Answers 201, 409 if
+  that version is already registered, or 422 for an invalid definition. The caller's user is recorded as
+  `created_by`.
 
 ### Pipeline file, schema version 1
 

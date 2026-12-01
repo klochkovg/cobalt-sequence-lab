@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -36,6 +37,12 @@ from cobalt.server.middleware import (
     BodySizeLimitMiddleware,
     InternalErrorMiddleware,
     UIStaticFiles,
+)
+from cobalt.server.pipelines import (
+    PipelineExistsError,
+    PipelineRecord,
+    PipelineStore,
+    PipelineStoreError,
 )
 from cobalt.server.registry import RunRegistry
 from cobalt.server.uploads import (
@@ -91,6 +98,38 @@ class Me(BaseModel):
         )
 
 
+class PipelineSummary(BaseModel):
+    """A registered pipeline, as `GET /pipelines` lists it."""
+
+    name: str
+    version: str
+    description: str
+    created_at: datetime
+    created_by: str | None
+
+    @classmethod
+    def from_record(cls, record: PipelineRecord) -> PipelineSummary:
+        return cls(
+            name=record.name,
+            version=record.version,
+            description=record.description,
+            created_at=record.created_at,
+            created_by=record.created_by,
+        )
+
+
+class PipelineDetail(PipelineSummary):
+    """A registered pipeline with its definition, as `GET /pipelines/{name}/{version}` returns it."""
+
+    definition: str
+
+
+class PipelineRequest(BaseModel):
+    """Request body to register a pipeline; `pipeline` is the YAML definition text."""
+
+    pipeline: str
+
+
 class FoldRequest(BaseModel):
     """Request body for RNA folding of a manual sequence input."""
 
@@ -121,6 +160,12 @@ def get_runs(request: Request) -> RunRegistry:
     return registry
 
 
+def get_pipelines(request: Request) -> PipelineStore:
+    """FastAPI dependency: the pipeline store of the app serving `request`."""
+    pipelines: PipelineStore = request.app.state.pipelines
+    return pipelines
+
+
 def get_users(request: Request) -> UserStore:
     """FastAPI dependency: the user store of the app serving `request`."""
     users: UserStore = request.app.state.users
@@ -140,6 +185,7 @@ def build_app(
     ui_dist: Path | None = None,
     runs: RunRegistry | None = None,
     users: UserStore | None = None,
+    pipelines: PipelineStore | None = None,
 ) -> FastAPI:
     """Build the FastAPI application.
 
@@ -154,6 +200,8 @@ def build_app(
     `users` is the user store (`app.state.users`); by default a new in-memory one. `/me` answers
     the record and role of the user that `auth` authenticated, or the store's default user for a caller without an
     account (any caller when `auth` is None).
+    `pipelines` is the pipeline store (`app.state.pipelines`); by default an in-memory one on the
+    user store's database. `/pipelines` lists, shows and registers pipelines.
     """
     prefix = normalize_api_prefix(api_prefix)
     if ui_dist is not None and not prefix:
@@ -171,6 +219,7 @@ def build_app(
     # The one run registry of this app, handed to endpoints by get_runs
     app.state.runs = runs if runs is not None else RunRegistry()
     app.state.users = users if users is not None else UserStore()
+    app.state.pipelines = pipelines if pipelines is not None else PipelineStore(app.state.users.db)
     # FastAPI runs a dependency once per request: /me reuses the router's auth result
     caller_dependency = auth or _no_auth
     public = APIRouter()
@@ -268,6 +317,40 @@ def build_app(
         if run is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail=f"run not found: {run_id}")
         return run
+
+    @api.get("/pipelines", response_model=list[PipelineSummary])
+    def pipelines_list(
+        store: Annotated[PipelineStore, Depends(get_pipelines)],
+    ) -> list[PipelineSummary]:
+        return [PipelineSummary.from_record(record) for record in store.list_pipelines()]
+
+    @api.get("/pipelines/{name}/{version}", response_model=PipelineDetail)
+    def pipelines_show(
+        name: str, version: str, store: Annotated[PipelineStore, Depends(get_pipelines)]
+    ) -> PipelineDetail:
+        record = store.get(name, version)
+        if record is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, detail=f"pipeline not found: {name} {version}"
+            )
+        # A missing or changed definition file is a server fault: a JSON 500 via the middleware
+        definition = store.definition(record)
+        summary = PipelineSummary.from_record(record)
+        return PipelineDetail(**summary.model_dump(), definition=definition)
+
+    @api.post("/pipelines", response_model=PipelineSummary, status_code=status.HTTP_201_CREATED)
+    def pipelines_add(
+        body: PipelineRequest,
+        store: Annotated[PipelineStore, Depends(get_pipelines)],
+        caller: User | None = Depends(caller_dependency),  # noqa: B008
+    ) -> PipelineSummary:
+        try:
+            record = store.add(body.pipeline, created_by=caller)
+        except PipelineExistsError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from None
+        except PipelineStoreError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
+        return PipelineSummary.from_record(record)
 
     app.include_router(public, prefix=prefix)
     app.include_router(api, prefix=prefix)

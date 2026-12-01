@@ -274,7 +274,7 @@ def test_users_command_moved_to_admin(uvicorn_calls):
 def test_main_unusable_user_store(uvicorn_calls, caplog):
     write_config(Path(".cobalt-server/users.sqlite3"), "not a database " * 100)
     assert main([]) == 1
-    assert "could not open user store" in caplog.text
+    assert "could not open database" in caplog.text
     assert uvicorn_calls == []
 
 

@@ -89,6 +89,8 @@ def test_openapi_lists_prefixed_paths():
         "/api/run",
         "/api/runs",
         "/api/runs/{run_id}",
+        "/api/pipelines",
+        "/api/pipelines/{name}/{version}",
     }
     assert set(schema["paths"]) == expected
     assert client.get("/api/docs").status_code == 200
@@ -954,3 +956,50 @@ def test_api_key_auth_guards_runs(path):
     client = TestClient(build_app(auth=ApiKeyAuth(["k1"])))
     assert client.get(path).status_code == 401
     assert client.get(path, headers={"X-API-Key": "k1"}).status_code in (200, 404)
+
+
+PIPELINE_TEXT = (Path(__file__).parents[2] / "test_data" / "pipeline_test_v1.yaml").read_text()
+
+
+def test_pipelines_register_list_show():
+    client = TestClient(build_app())
+    assert client.get("/api/pipelines").json() == []
+
+    resp = client.post("/api/pipelines", json={"pipeline": PIPELINE_TEXT})
+    assert resp.status_code == 201
+    summary = resp.json()
+    assert summary["name"] == "fold-rna-from-fasta"
+    assert summary["version"] == "0.1.0"
+    assert summary["created_by"] is None
+
+    assert client.get("/api/pipelines").json() == [summary]
+    resp = client.get("/api/pipelines/fold-rna-from-fasta/0.1.0")
+    assert resp.status_code == 200
+    assert resp.json() == {**summary, "definition": PIPELINE_TEXT}
+
+
+def test_pipelines_errors():
+    client = TestClient(build_app())
+    assert client.post("/api/pipelines", json={"pipeline": PIPELINE_TEXT}).status_code == 201
+    resp = client.post("/api/pipelines", json={"pipeline": PIPELINE_TEXT})
+    assert resp.status_code == 409
+    assert "already exists" in resp.json()["detail"]
+    resp = client.post("/api/pipelines", json={"pipeline": "schema_version: 9\n"})
+    assert resp.status_code == 422
+    assert "schema_version" in resp.json()["detail"]
+    resp = client.get("/api/pipelines/nope/1")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "pipeline not found: nope 1"}
+
+
+def test_pipelines_require_api_key_and_record_user():
+    users = UserStore()
+    _, key = users.add_user("Ada Lovelace")
+    client = TestClient(build_app(auth=ApiKeyAuth(["k1"], users), users=users))
+    assert client.get("/api/pipelines").status_code == 401
+    assert client.post("/api/pipelines", json={"pipeline": PIPELINE_TEXT}).status_code == 401
+    resp = client.post(
+        "/api/pipelines", json={"pipeline": PIPELINE_TEXT}, headers={"X-API-Key": key}
+    )
+    assert resp.status_code == 201
+    assert resp.json()["created_by"] == "Ada Lovelace"

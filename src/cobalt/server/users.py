@@ -3,8 +3,8 @@
 `cobalt-server` keeps `<storage_dir>/users.sqlite3`; `cobalt-admin users ...` manages it, also
 while the server runs. API keys are stored as SHA-256 hashes only: a key is shown once, when it
 is created. Passwords (optional, for a future UI login) are stored as salted scrypt hashes. Each user has one of
-the fixed roles in `ROLES` (`user` by default), an optional email and a description. The schema
-is versioned with `PRAGMA user_version`; opening a store applies the missing migrations.
+the fixed roles in `ROLES` (`user` by default), an optional email and a description. The file
+and its schema are the server database (`cobalt.server.db`), shared with the pipeline store.
 
 A seeded default user stands for callers without an account: every caller when authentication
 is off, and callers with a key from `$COBALT_API_KEYS`. It can be renamed, never removed.
@@ -20,18 +20,25 @@ import hmac
 import logging
 import secrets
 import sqlite3
-import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from cobalt.core.pipeline.run import utc_now
 from cobalt.server.config import ServerConfig
+from cobalt.server.db import (
+    DB_FILENAME,
+    DEFAULT_ROLE_ID,
+    ROLES,
+    Database,
+    DatabaseError,
+    Role,
+    db_path,
+)
 
 log = logging.getLogger(__name__)
 
-USERS_DB_FILENAME = "users.sqlite3"
-DEFAULT_USER_NAME = "lab user"
+USERS_DB_FILENAME = DB_FILENAME
 MAX_NAME_LENGTH = 100
 MAX_EMAIL_LENGTH = 254
 MAX_DESCRIPTION_LENGTH = 500
@@ -45,57 +52,6 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_SALT_BYTES = 16
 SCRYPT_DKLEN = 32
-# How long a writer waits for another process's lock before failing
-BUSY_TIMEOUT_MS = 5000
-
-
-@dataclass(frozen=True, slots=True)
-class Role:
-    """A role of the server's users; the roles and their ids are fixed."""
-
-    id: int
-    name: str
-
-
-# The predefined roles; their ids are stored in users.role_id, so they never change
-ROLES: tuple[Role, ...] = (Role(1, "admin"), Role(2, "user"), Role(3, "guest"))
-DEFAULT_ROLE_ID = 2
-
-# Statements of each schema version; MIGRATIONS[n] upgrades version n to n + 1. Never edit a
-# released entry: append a new one.
-MIGRATIONS: tuple[tuple[str, ...], ...] = (
-    (
-        """CREATE TABLE users (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL UNIQUE,
-            created_at TEXT NOT NULL,
-            is_default INTEGER NOT NULL DEFAULT 0
-        )""",
-        """CREATE TABLE api_keys (
-            id INTEGER PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            key_hash TEXT NOT NULL UNIQUE,
-            hint TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )""",
-        "CREATE INDEX api_keys_user_id ON api_keys(user_id)",
-        f"""INSERT INTO users (name, created_at, is_default)
-            VALUES ('{DEFAULT_USER_NAME}', strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'), 1)""",
-    ),
-    # 1 -> 2: optional password; NULL means the user has none
-    ("ALTER TABLE users ADD COLUMN password_hash TEXT",),
-    # 2 -> 3: roles; email and description of a user
-    (
-        "CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
-        "INSERT INTO roles (id, name) VALUES "
-        + ", ".join(f"({role.id}, '{role.name}')" for role in ROLES),
-        "ALTER TABLE users ADD COLUMN email TEXT",
-        "ALTER TABLE users ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-        f"""ALTER TABLE users ADD COLUMN role_id INTEGER NOT NULL DEFAULT {DEFAULT_ROLE_ID}
-            REFERENCES roles(id)""",
-    ),
-)
-SCHEMA_VERSION = len(MIGRATIONS)
 
 _USER_COLUMNS = (
     "users.id, users.name, users.created_at, users.is_default, users.email, users.description, "
@@ -106,12 +62,12 @@ _USERS_FROM = "users JOIN roles ON roles.id = users.role_id"
 
 
 def users_db_path(config: ServerConfig) -> Path:
-    """Return the user store file of the server configured by `config`."""
-    return config.storage_dir / USERS_DB_FILENAME
+    """Return the user store file of the server configured by `config` (the database)."""
+    return db_path(config)
 
 
-class UserStoreError(Exception):
-    """A user store operation that failed; the message is ready to log."""
+# The user store raises the database's errors, so callers catch one exception type
+UserStoreError = DatabaseError
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,69 +202,24 @@ def _clean_description(description: str) -> str:
 class UserStore:
     """Users and API keys of the server; safe to use from several threads.
 
-    `path` None keeps the store in memory (nothing is written). Raises UserStoreError if the
-    file can't be opened or was written by a newer cobalt.
+    `db` is a shared open Database; a path opens one for this store, and None an in-memory one
+    (nothing is written). Raises UserStoreError if the file can't be opened or was written by a
+    newer cobalt.
     """
 
-    def __init__(self, path: Path | None = None) -> None:
-        self.path = path
-        self._lock = threading.Lock()
-        try:
-            # isolation_level None: no implicit transactions, each write commits unless in BEGIN
-            self._conn = sqlite3.connect(
-                ":memory:" if path is None else path,
-                check_same_thread=False,
-                isolation_level=None,
-            )
-        except sqlite3.Error as exc:
-            raise UserStoreError(f"could not open user store {path}: {exc}") from None
-        self._conn.row_factory = sqlite3.Row
-        try:
-            self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-            if path is not None:
-                self._conn.execute("PRAGMA journal_mode = WAL")
-            # Migrations run with foreign keys off (SQLite's procedure for schema changes: e.g.
-            # ADD COLUMN ... REFERENCES with a default is refused while they are on)
-            self._migrate()
-            self._conn.execute("PRAGMA foreign_keys = ON")
-        except sqlite3.Error as exc:
-            self._conn.close()
-            raise UserStoreError(f"could not open user store {path}: {exc}") from None
-        except UserStoreError:
-            self._conn.close()
-            raise
+    def __init__(self, db: Database | Path | None = None) -> None:
+        self.db = db if isinstance(db, Database) else Database(db)
+        self.path = self.db.path
+        self._conn = self.db.conn
+        self._lock = self.db.lock
 
     @property
     def _where(self) -> str:
-        return "the in-memory user store" if self.path is None else str(self.path)
-
-    def _migrate(self) -> None:
-        # IMMEDIATE takes the write lock first, so two processes don't both migrate
-        self._conn.execute("BEGIN IMMEDIATE")
-        try:
-            version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-            if version > SCHEMA_VERSION:
-                raise UserStoreError(
-                    f"{self._where}: schema version {version} is newer than {SCHEMA_VERSION} "
-                    "(written by a newer cobalt)"
-                )
-            for step in range(version, SCHEMA_VERSION):
-                for statement in MIGRATIONS[step]:
-                    self._conn.execute(statement)
-            if version < SCHEMA_VERSION:
-                if self._conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                    raise UserStoreError(f"{self._where}: migration broke a foreign key")
-                self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                log.info("%s: schema version %d -> %d", self._where, version, SCHEMA_VERSION)
-            self._conn.execute("COMMIT")
-        except BaseException:
-            self._conn.execute("ROLLBACK")
-            raise
+        return self.db.where
 
     def close(self) -> None:
         """Close the database connection."""
-        with self._lock:
-            self._conn.close()
+        self.db.close()
 
     def default_user(self) -> User:
         """Return the default user, who stands for callers without an account."""

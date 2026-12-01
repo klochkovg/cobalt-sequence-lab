@@ -36,6 +36,8 @@ CONFIG_FILENAME = "cobalt-config.yaml"
 CONFIG_FILE_MODE = 0o644
 # Directory of run manifests under the storage directory
 RUNS_DIRNAME = "runs"
+# Directory of registered pipeline definitions under the storage directory
+PIPELINES_DIRNAME = "pipelines"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000

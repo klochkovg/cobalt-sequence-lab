@@ -22,6 +22,7 @@ from cobalt.server.config import (
     DEFAULT_HOST,
     DEFAULT_MAX_UPLOAD_MB,
     DEFAULT_PORT,
+    PIPELINES_DIRNAME,
     RUNS_DIRNAME,
     ServerConfig,
     ServerConfigError,
@@ -29,7 +30,9 @@ from cobalt.server.config import (
     normalize_api_prefix,
     resolve_config,
 )
-from cobalt.server.users import UserStore, UserStoreError, users_db_path
+from cobalt.server.db import Database, DatabaseError, db_path
+from cobalt.server.pipelines import PipelineStore
+from cobalt.server.users import UserStore
 
 log = logging.getLogger(__name__)
 
@@ -174,11 +177,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     log.info("runs loaded: %d", loaded)
     try:
-        users = UserStore(users_db_path(config))
-    except UserStoreError as exc:
+        db = Database(db_path(config))
+    except DatabaseError as exc:
         log.error("%s", exc)
         return 1
+    users = UserStore(db)
     log.info("users: %d", len(users))
+    pipelines = PipelineStore(db, config.storage_dir / PIPELINES_DIRNAME)
+    log.info("pipelines: %d", len(pipelines))
 
     try:
         auth = build_auth(config.auth, users)
@@ -214,6 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ui_dist=config.ui_dist,
         runs=runs,
         users=users,
+        pipelines=pipelines,
     )
     # log_config=None: uvicorn's loggers propagate to the handler set up by
     # cobalt.logging_config instead of installing uvicorn's own

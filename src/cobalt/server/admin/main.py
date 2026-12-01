@@ -13,13 +13,14 @@ from collections.abc import Sequence
 
 from cobalt import __version__
 from cobalt.logging_config import configure_logging
-from cobalt.server.admin import paths, users
+from cobalt.server.admin import paths, pipelines, users
 from cobalt.server.config import ServerConfigError, add_location_arguments, resolve_config
+from cobalt.server.pipelines import PipelineStoreError
 from cobalt.server.users import UserStoreError
 
 log = logging.getLogger(__name__)
 
-COMMAND_MODULES = (users, paths)
+COMMAND_MODULES = (users, pipelines, paths)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cobalt-admin",
         description="Administer a Cobalt Sequence Lab server on its host: users, passwords, "
-        "API keys and file locations. Works while the server runs.",
+        "API keys, pipelines and file locations. Works while the server runs.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     verbosity = parser.add_mutually_exclusive_group()
@@ -50,11 +51,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config, config_path = resolve_config(args.config, args.home, args.storage_dir)
         result: int = args.run(args, config, config_path)
-    except (ServerConfigError, UserStoreError) as exc:
+    except (ServerConfigError, UserStoreError, PipelineStoreError) as exc:
         log.error("%s", exc)
         return 1
     except sqlite3.Error as exc:
-        log.error("user store: %s", exc)
+        log.error("database: %s", exc)
         return 1
     return result
 
