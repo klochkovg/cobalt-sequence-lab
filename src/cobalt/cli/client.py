@@ -50,16 +50,46 @@ def get_json(
     Sends $COBALT_API_KEY as the API key when it is set. Raises ServerError if the server
     can't be reached, answers with an error status or doesn't answer with JSON.
     """
+    return _request_json(server, path, "GET", None, environ, timeout)
+
+
+def post_json(
+    server: str,
+    path: str,
+    body: Any,
+    environ: Mapping[str, str] = os.environ,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> Any:
+    """POST `body` as JSON to API `path` on `server` and return the decoded JSON answer.
+
+    Sends $COBALT_API_KEY like `get_json`, and raises ServerError in the same cases.
+    """
+    return _request_json(server, path, "POST", body, environ, timeout)
+
+
+def _request_json(
+    server: str,
+    path: str,
+    method: str,
+    body: Any,
+    environ: Mapping[str, str],
+    timeout: float,
+) -> Any:
+    """Send a `method` request for API `path` (with JSON `body` unless None); decode the answer."""
     url = api_url(server, path)
     headers = {"Accept": "application/json"}
     api_key = environ.get(API_KEY_ENV, "").strip()
     if api_key:
         headers[API_KEY_HEADER] = api_key
-    request = urllib.request.Request(url, headers=headers, method="GET")
-    log.debug("GET %s", url)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    log.debug("%s %s", method, url)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read()
+            answer = response.read()
     except urllib.error.HTTPError as exc:
         raise ServerError(_error_message(exc), exc.code) from None
     except urllib.error.URLError as exc:
@@ -67,7 +97,7 @@ def get_json(
     except TimeoutError:
         raise ServerError(f"could not reach {server}: timed out") from None
     try:
-        return json.loads(body)
+        return json.loads(answer)
     except ValueError:
         raise ServerError(f"{url}: the server didn't answer with JSON") from None
 

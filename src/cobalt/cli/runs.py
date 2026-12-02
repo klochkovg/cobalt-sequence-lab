@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from cobalt.cli.client import ServerError, get_json
 from cobalt.cli.run import report_server_only
+from cobalt.cli.table import format_table
 
 log = logging.getLogger(__name__)
 
@@ -74,11 +75,7 @@ def format_runs(runs: Sequence[Mapping[str, Any]]) -> str:
         )
         for run in runs
     ]
-    widths = [max(len(row[col]) for row in rows) for col in range(len(TABLE_HEADER) - 1)]
-    return "\n".join(
-        "  ".join([*(cell.ljust(width) for cell, width in zip(row, widths, strict=False)), row[-1]])
-        for row in rows
-    )
+    return format_table(rows)
 
 
 def format_run(run: Mapping[str, Any]) -> str:

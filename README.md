@@ -400,8 +400,9 @@ Biopython is the reason for the project and stays the reference implementation, 
 
 Status: `--server`, `--local` and `COBALT_SERVER` are parsed, and the entry point
 (`cobalt.cli.main`) decides between local and client mode (`cobalt.cli.remote`). Of the remote
-calls, only `runs list` and `runs show` are implemented (`cobalt.cli.client`, standard library
-HTTP). The other commands log a warning in client mode and still run locally.
+calls, only `runs list`, `runs show` and `pipeline list`, `pipeline show`, `pipeline add` are
+implemented (`cobalt.cli.client`, standard library HTTP). The other commands log a warning in
+client mode and still run locally.
 Everything below about the server side describes the target behavior.
 
 Cobalt runs in one of two modes:
@@ -562,19 +563,28 @@ We introduce concept of pipeline and task.
 ```bash
 cobalt pipeline check pipeline.yaml     # schema + DAG validation, prints the structure
 cobalt pipeline graph pipeline.yaml     # prints the DAG, one `upstream -> downstream` per line
+cobalt --server http://lab-a:8000 pipeline add pipeline.yaml       # register it on the server
+cobalt --server http://lab-a:8000 pipeline list                    # the server's pipelines
+cobalt --server http://lab-a:8000 pipeline show <name> <version>   # a registered definition
 cobalt --server http://lab-a:8000 run pipeline.yaml --param input=x.fasta --resume   # stub
 cobalt --server http://lab-a:8000 runs list            # the server's runs, newest first
 cobalt --server http://lab-a:8000 runs show <run_id>   # one run: params, status of each task
 cobalt --server http://lab-a:8000 runs list --json     # the server's JSON answer instead of text
 ```
 
-`pipeline check` and `pipeline graph` work. `run` and `runs` are server-only commands: in local
-(CLI) mode they report "not supported in CLI mode" (exit status 1).
+`pipeline check` and `pipeline graph` work, always locally. `pipeline list`, `pipeline show`,
+`pipeline add`, `run` and `runs` are server-only: in local (CLI) mode they report "not supported
+in CLI mode" (exit status 1).
 
 - `runs list` and `runs show` work in client mode (`--server URL` or `COBALT_SERVER`). They call
   `GET /api/runs` and `GET /api/runs/{run_id}` on the server; the server's API prefix must be
   the default `/api`. If the server runs `--auth api-key`, set `COBALT_API_KEY`. A server error
   (unknown run, wrong key, server unreachable) is logged and gives exit status 1.
+- `pipeline list`, `pipeline show <name> <version>` and `pipeline add <file>` work in client
+  mode the same way. They call `GET /api/pipelines`, `GET /api/pipelines/{name}/{version}` and
+  `POST /api/pipelines`. `show` prints the registered YAML definition; `add` reads the file
+  locally and sends its text, and the server validates it (an invalid definition or a version
+  already registered is logged and gives exit status 1). `--json` prints the server's answer.
 - `run` in client mode still reports "not implemented yet" (exit status 1).
 
 The

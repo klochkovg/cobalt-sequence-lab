@@ -12,11 +12,11 @@ log = logging.getLogger(__name__)
 SERVER_ENV = "COBALT_SERVER"
 
 # Commands that always run in this process, whatever --server or $COBALT_SERVER say
-LOCAL_COMMANDS = frozenset({"help", "pipeline"})
+LOCAL_COMMANDS = frozenset({"help"})
 
-# Commands that work only against a server: they get the resolved server URL (None in local
-# mode) themselves instead of going through `run_remote`
-SERVER_ONLY_COMMANDS = frozenset({"run", "runs"})
+# Commands that call the server themselves (all or some of their actions): they get the
+# resolved server URL (None in local mode) instead of going through `run_remote`
+SERVER_ONLY_COMMANDS = frozenset({"pipeline", "run", "runs"})
 
 CommandHandler = Callable[[Sequence[str] | None], int]
 

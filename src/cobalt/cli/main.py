@@ -39,6 +39,7 @@ COMMAND_HANDLERS: dict[str, Callable[[Sequence[str] | None], int]] = {
 
 # Handlers of SERVER_ONLY_COMMANDS: they also take the server URL (None in local mode)
 SERVER_ONLY_HANDLERS: dict[str, Callable[[Sequence[str] | None, str | None], int]] = {
+    "pipeline": pipeline.main,
     "run": run.main,
     "runs": runs.main,
 }

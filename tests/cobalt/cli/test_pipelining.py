@@ -17,6 +17,9 @@ SERVER_ONLY_CASES = [
     ),
     (["runs", "list"], "runs list"),
     (["runs", "show", "run-1"], "runs show"),
+    (["pipeline", "list"], "pipeline list"),
+    (["pipeline", "show", "p", "1.0"], "pipeline show"),
+    (["pipeline", "add", "pipeline.yaml"], "pipeline add"),
 ]
 
 
