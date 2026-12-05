@@ -360,6 +360,7 @@ pip install -e .
 - Integration with Nextflow
 - Wider range of input formats (see below)
 - Less dependence on Biopython in the long term (see below)
+- Some push toward tasks of epigenetics
 
 ## Input formats
 
