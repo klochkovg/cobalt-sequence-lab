@@ -123,6 +123,8 @@ def test_sequence_record_to_dict():
         "min_quality",
         "q30_fraction",
         "source_file",
+        "cpg_count",
+        "cpg_oe",
     }
 
 
@@ -209,3 +211,15 @@ def test_record_warning_details_round_trip():
     warning = RecordWarning("seq7", WarningKind.INVALID_CHARACTERS, "invalid characters", details)
     result = AnalysisResult.from_dict(make_result_dict(warnings=[asdict(warning)]))
     assert result.warnings == [warning]
+
+
+def test_sequence_record_from_dict_cpg_fields():
+    record = SequenceRecord.from_dict(make_record_dict(cpg_count="2", cpg_oe="1.5"))
+    assert record.cpg_count == 2
+    assert type(record.cpg_count) is int
+    assert record.cpg_oe == pytest.approx(1.5)
+
+    # Dicts from before the CpG fields existed
+    record = SequenceRecord.from_dict(make_record_dict())
+    assert record.cpg_count is None
+    assert record.cpg_oe is None

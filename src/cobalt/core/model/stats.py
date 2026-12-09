@@ -35,13 +35,16 @@ class StatsRow:
     Field order is the column order. Annotation fields are None when the source
     format has no such annotation (e.g. FASTA); computed fields are None for a record
     with a length but no sequence content (GenBank WGS/CONTIG); source_file is None
-    for direct input; quality fields are None for formats without qualities (all but FASTQ).
+    for direct input; quality fields are None for formats without qualities (all but FASTQ);
+    CpG fields are None for non-nucleotide records (see Epigenetics.md).
     """
 
     id: str
     length: int
     description: str
     gc_fraction: float | None
+    cpg_count: int | None
+    cpg_oe: float | None
     type: str
     source_format: str
     source_file: str | None
@@ -64,6 +67,8 @@ class StatsRow:
             length=record.length,
             description=record.description,
             gc_fraction=record.gc_fraction,
+            cpg_count=record.cpg_count,
+            cpg_oe=record.cpg_oe,
             type=record.type,
             source_format=record.source_format,
             source_file=record.source_file,
@@ -93,6 +98,7 @@ class SortKey(Enum):
     ID = "id"
     LENGTH = "length"
     GC_FRACTION = "gc_fraction"
+    CPG_OE = "cpg_oe"
     AMBIGUITY_FRACTION = "ambiguity_fraction"
     INVALID_CHAR_COUNT = "invalid_char_count"
     MEAN_QUALITY = "mean_quality"

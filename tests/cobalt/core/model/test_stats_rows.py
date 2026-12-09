@@ -1,3 +1,4 @@
+import pytest
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
@@ -104,3 +105,25 @@ def test_sort_by_mean_quality_puts_none_last():
     assert ids(rows) == ["low", "high", "none"]
     rows = build_stats_rows(sample, sort=SortKey.MEAN_QUALITY, descending=True)
     assert ids(rows) == ["high", "low", "none"]
+
+
+# CpG O/E: cg=2.0, mid=1.0, gc=0.0; p is a protein, so None.
+CPG = records(("mid", "CGGC"), ("p", "MKVLW"), ("cg", "CGCG"), ("gc", "GGCC"))
+
+
+def test_cpg_columns():
+    rows = {row.id: row for row in build_stats_rows(CPG)}
+    assert rows["cg"].cpg_count == 2
+    assert rows["cg"].cpg_oe == pytest.approx(2.0)
+    assert rows["p"].cpg_count is None
+    assert rows["p"].cpg_oe is None
+
+
+def test_sort_by_cpg_oe_puts_none_last():
+    assert ids(build_stats_rows(CPG, sort=SortKey.CPG_OE)) == ["gc", "mid", "cg", "p"]
+    assert ids(build_stats_rows(CPG, sort=SortKey.CPG_OE, descending=True)) == [
+        "cg",
+        "mid",
+        "gc",
+        "p",
+    ]

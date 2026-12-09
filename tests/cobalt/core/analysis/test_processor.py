@@ -1,6 +1,8 @@
 from pathlib import Path
 
 import pytest
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 
 from cobalt.core.analysis.processor import (
     InputFileError,
@@ -10,6 +12,7 @@ from cobalt.core.analysis.processor import (
     decode_quality,
     encode_quality,
     load_file,
+    process_records,
     quality_stats,
 )
 
@@ -153,6 +156,8 @@ def test_load_file_structure(name, fmt):
     assert record.sequence is not None
     assert record.sequence.startswith("MDIRQGPKEPFRDYVDRFYK")
     assert record.gc_fraction is None
+    assert record.cpg_count is None
+    assert record.cpg_oe is None
 
 
 def test_load_file_pdb_and_mmcif_agree():
@@ -161,3 +166,22 @@ def test_load_file_pdb_and_mmcif_agree():
 
     assert pdb is not None and mmcif is not None
     assert [r.sequence for r in pdb.records] == [r.sequence for r in mmcif.records]
+
+
+def test_process_records_cpg_metrics():
+    result = process_records(
+        [
+            SeqRecord(Seq("ACGCGT"), id="dna"),
+            # Length-only record (like GenBank WGS/CONTIG): nothing to compute from
+            SeqRecord(Seq(None, length=6), id="undefined"),
+        ],
+        "fasta",
+    )
+
+    assert result is not None
+    dna, undefined = result.records
+    assert dna.cpg_count == 2
+    # 2 CpG * 6 bases / (2 C * 2 G)
+    assert dna.cpg_oe == 3.0
+    assert undefined.cpg_count is None
+    assert undefined.cpg_oe is None

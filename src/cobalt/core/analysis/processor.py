@@ -10,6 +10,7 @@ from Bio import SeqIO, SeqUtils
 from Bio.Data import IUPACData
 from Bio.SeqRecord import SeqRecord
 
+from cobalt.core.analysis.cpg import count_cpg, cpg_observed_expected
 from cobalt.core.analysis.inspect import (
     canonical_molecule_type,
     find_warnings,
@@ -213,6 +214,8 @@ def process_records(records: list[SeqRecord], type: str) -> AnalysisResult | Non
         molecule_types.append(seq_type)
         phred = seq_record.letter_annotations.get("phred_quality")
         stats = quality_stats(phred) if phred is not None else None
+        # CpG metrics only make sense for nucleotides, like gc_fraction
+        cpg_seq = sequence if seq_type in NUCLEOTIDE_TYPES else None
         result = SequenceRecord(
             id=str(seq_record.id),
             description=record_description(seq_record),
@@ -238,6 +241,8 @@ def process_records(records: list[SeqRecord], type: str) -> AnalysisResult | Non
             mean_quality=stats[0] if stats else None,
             min_quality=stats[1] if stats else None,
             q30_fraction=stats[2] if stats else None,
+            cpg_count=count_cpg(cpg_seq) if cpg_seq is not None else None,
+            cpg_oe=cpg_observed_expected(cpg_seq) if cpg_seq is not None else None,
         )
         result_array.append(result)
 

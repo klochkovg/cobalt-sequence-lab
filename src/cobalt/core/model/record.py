@@ -36,6 +36,9 @@ class SequenceRecord:
     q30_fraction: float | None = None
     # Path of the input file the record was read from; None for direct input
     source_file: str | None = None
+    # CpG dinucleotide count and observed/expected CpG ratio; None for non-nucleotide records
+    cpg_count: int | None = None
+    cpg_oe: float | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SequenceRecord:
@@ -68,6 +71,8 @@ class SequenceRecord:
                 None if data.get("q30_fraction") is None else float(data["q30_fraction"])
             ),
             source_file=data.get("source_file"),
+            cpg_count=None if data.get("cpg_count") is None else int(data["cpg_count"]),
+            cpg_oe=None if data.get("cpg_oe") is None else float(data["cpg_oe"]),
         )
 
     def to_dict(self) -> dict[str, Any]:

@@ -106,6 +106,8 @@ def write_stats_parquet(path: str, rows: list[StatsRow]) -> None:
             ("length", pa.int64()),
             ("description", pa.string()),
             ("gc_fraction", pa.float64()),
+            ("cpg_count", pa.int64()),
+            ("cpg_oe", pa.float64()),
             ("type", pa.string()),
             ("source_format", pa.string()),
             ("source_file", pa.string()),

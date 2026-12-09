@@ -95,6 +95,7 @@ cobalt inspect input.gb
 cobalt inspect input.gb --json --output-seq-number 5   # same summary as JSON (the REST API format)
 cobalt stats input.fasta --out stats.csv
 cobalt stats input.fasta --sort gc_fraction --desc   # also: id, length, ambiguity_fraction, invalid_char_count
+cobalt stats input.fasta --sort cpg_oe --desc   # CpG observed/expected ratio (see Epigenetics.md)
 cobalt stats a.fasta b.gb.gz --out stats.csv   # several files, one table; source_file column says which
 cobalt stats input.gb --out stats.parquet   # format from extension: .csv, .json, .parquet/.pq
 cobalt stats input.gb --format json --out stats.txt   # --format overrides the extension
@@ -374,6 +375,11 @@ FASTQ (`@` first, `+` on the third line) is read as Sanger/Illumina 1.8+ (Phred+
 `stats` and `inspect`; `normalize --fastq` writes reads with their qualities. Wrapped
 (multi-line) FASTQ isn't detected, and the whole file is loaded into memory, so very large read
 sets are memory-bound until reading is streamed.
+
+For DNA and RNA records, `stats` also reports `cpg_count` (CpG dinucleotides) and `cpg_oe`, the
+observed/expected CpG ratio `CpG × N / (C × G)` over unambiguous bases (empty when there is no C
+or no G). They are the first step toward epigenetics support; the plan is in
+[Epigenetics.md](Epigenetics.md).
 
 PDB (first line is a record name such as `HEADER`, `REMARK`, `MODEL` or `ATOM`) and mmCIF
 (`data_` first) structure files are read as one protein sequence per chain, built from the
