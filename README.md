@@ -361,6 +361,7 @@ pip install -e .
 - Integration with Nextflow
 - Wider range of input formats (see below)
 - Less dependence on Biopython in the long term (see below)
+- Try to integrate Bioconductor ecosystem, probably running it through containers or some other forms of orchestration
 - Some push toward tasks of epigenetics
 
 ## Input formats
