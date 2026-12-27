@@ -10,6 +10,9 @@ from graphlib import TopologicalSorter
 REF = re.compile(r"\$\{([^}]*)\}")
 TASK_REF = re.compile(r"\$\{tasks\.([^.}]+)\.outputs\.[^}]+\}")
 
+# Task type that runs an R script (see `cobalt.core.pipeline.rscript`)
+RSCRIPT_TASK = "rscript"
+
 
 def references(value: object) -> list[str]:
     """Return the dotted paths of all `${...}` references in a string value."""
@@ -54,6 +57,11 @@ class Task:
     container: str | None = None
     resources: dict[str, object] = field(default_factory=dict)
     scatter: str | None = None
+    # R script of an `rscript` task: a path relative to the pipeline file, or inline code
+    script: str | None = None
+    code: str | None = None
+    # Declared output files: key -> path relative to the task's work directory
+    outputs: dict[str, str] = field(default_factory=dict)
 
     def dependencies(self) -> set[str]:
         """Names of the tasks whose outputs this task consumes."""

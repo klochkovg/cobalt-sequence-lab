@@ -1,4 +1,5 @@
 import copy
+import re
 from pathlib import Path
 
 import pytest
@@ -135,3 +136,85 @@ def test_load_error_names_the_file(tmp_path):
 
     with pytest.raises(PipelineFileError, match=r"p\.yaml: schema_version"):
         load_pipeline(path)
+
+
+RSCRIPT_SAMPLE = Path(__file__).parents[3] / "test_data" / "pipeline_rscript_v1.yaml"
+
+
+def rscript_pipeline(**task):
+    spec = {"type": "rscript", "inputs": {"t": "${inputs.sequences}"}, **task}
+    return minimal(tasks={"r": spec})
+
+
+def test_load_rscript_sample():
+    task = load_pipeline(RSCRIPT_SAMPLE).tasks["summary"]
+
+    assert task.type == "rscript"
+    assert task.script == "rscript/summarize.R"
+    assert task.code is None
+    assert task.outputs == {"summary": "summary.csv"}
+    assert task.dependencies() == {"stats"}
+
+
+def test_rscript_inline_code():
+    pipeline = parse_pipeline(rscript_pipeline(code="cat('hi')\n", outputs={"o": "out/o.txt"}))
+
+    assert pipeline.tasks["r"].code == "cat('hi')\n"
+    assert pipeline.tasks["r"].outputs == {"o": "out/o.txt"}
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (rscript_pipeline(), "tasks.r: an 'rscript' task needs one of script or code"),
+        (
+            rscript_pipeline(script="a.R", code="x"),
+            "tasks.r: an 'rscript' task needs one of script or code",
+        ),
+        (
+            minimal(tasks={"a": {"type": "inspect", "script": "a.R"}}),
+            "tasks.a.script: only allowed for tasks of type 'rscript'",
+        ),
+        (
+            minimal(tasks={"a": {"type": "inspect", "code": "x"}}),
+            "tasks.a.code: only allowed for tasks of type 'rscript'",
+        ),
+        (rscript_pipeline(code="x", outputs={"o": ""}), "tasks.r.outputs.o: empty path"),
+        (
+            rscript_pipeline(code="x", outputs={"o": "/tmp/o.csv"}),
+            "tasks.r.outputs.o: must be a relative path",
+        ),
+        (
+            rscript_pipeline(code="x", outputs={"o": "a/../../o.csv"}),
+            "tasks.r.outputs.o: must stay inside the work directory",
+        ),
+        (
+            rscript_pipeline(code="x", outputs={"o": "${params.n}.csv"}),
+            "tasks.r.outputs.o: references are not allowed",
+        ),
+        (rscript_pipeline(code="x", outputs={"o": 3}), "tasks.r.outputs.o: expected a string"),
+        (
+            minimal(
+                tasks={
+                    "r": {"type": "rscript", "code": "x", "outputs": {"o": "o.csv"}},
+                    "b": {"type": "validate", "inputs": {"file": "${tasks.r.outputs.other}"}},
+                }
+            ),
+            "tasks.b.inputs.file: task 'r' has no declared output 'other'",
+        ),
+    ],
+)
+def test_rscript_errors(data, message):
+    with pytest.raises(PipelineFileError, match=re.escape(message)):
+        parse_pipeline(data)
+
+
+def test_reference_to_declared_output():
+    data = minimal(
+        tasks={
+            "r": {"type": "rscript", "code": "x", "outputs": {"o": "o.csv"}},
+            "b": {"type": "validate", "inputs": {"file": "${tasks.r.outputs.o}"}},
+        }
+    )
+
+    assert parse_pipeline(data).tasks["b"].dependencies() == {"r"}

@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from graphlib import CycleError
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
 from cobalt.core.pipeline.model import (
+    REF,
+    RSCRIPT_TASK,
     InputSpec,
     ParamSpec,
     Pipeline,
@@ -22,7 +24,18 @@ log = logging.getLogger(__name__)
 
 SUPPORTED_SCHEMA_VERSIONS = (1,)
 TOP_LEVEL_KEYS = {"schema_version", "pipeline", "params", "inputs", "tasks", "outputs"}
-TASK_KEYS = {"type", "inputs", "params", "adapter", "container", "resources", "scatter"}
+TASK_KEYS = {
+    "type",
+    "inputs",
+    "params",
+    "adapter",
+    "container",
+    "resources",
+    "scatter",
+    "script",
+    "code",
+    "outputs",
+}
 
 
 class PipelineFileError(Exception):
@@ -123,7 +136,7 @@ def _parse_task(name: str, data: object) -> Task:
     where = f"tasks.{name}"
     spec = _mapping(data, where)
     _check_keys(spec, TASK_KEYS, where)
-    return Task(
+    task = Task(
         name=name,
         type=_string(spec.get("type"), f"{where}.type"),
         inputs={
@@ -135,7 +148,42 @@ def _parse_task(name: str, data: object) -> Task:
         container=_optional_string(spec.get("container"), f"{where}.container"),
         resources=dict(_mapping(spec.get("resources", {}), f"{where}.resources")),
         scatter=_optional_string(spec.get("scatter"), f"{where}.scatter"),
+        script=_optional_string(spec.get("script"), f"{where}.script"),
+        code=_optional_string(spec.get("code"), f"{where}.code"),
+        outputs={
+            key: _output_path(value, f"{where}.outputs.{key}")
+            for key, value in _mapping(spec.get("outputs", {}), f"{where}.outputs").items()
+        },
     )
+    _check_rscript(task, where)
+    return task
+
+
+def _check_rscript(task: Task, where: str) -> None:
+    """An `rscript` task needs exactly one of `script` and `code`; other types take neither."""
+    if task.type != RSCRIPT_TASK:
+        for key in ("script", "code"):
+            if getattr(task, key) is not None:
+                raise PipelineFileError(
+                    f"{where}.{key}: only allowed for tasks of type {RSCRIPT_TASK!r}"
+                )
+        return
+    if (task.script is None) == (task.code is None):
+        raise PipelineFileError(f"{where}: an {RSCRIPT_TASK!r} task needs one of script or code")
+
+
+def _output_path(value: object, where: str) -> str:
+    """A declared output file: a plain relative path inside the task's work directory."""
+    path = _string(value, where)
+    if not path.strip():
+        raise PipelineFileError(f"{where}: empty path")
+    if REF.search(path):
+        raise PipelineFileError(f"{where}: references are not allowed in output paths")
+    if path.startswith(("/", "\\")):
+        raise PipelineFileError(f"{where}: must be a relative path, got {path!r}")
+    if ".." in PurePosixPath(path.replace("\\", "/")).parts:
+        raise PipelineFileError(f"{where}: must stay inside the work directory, got {path!r}")
+    return path
 
 
 def _check_references(pipeline: Pipeline) -> None:
@@ -155,7 +203,13 @@ def _check_references(pipeline: Pipeline) -> None:
                 continue
             if kind == "tasks":
                 task_name, _, output = rest.partition(".outputs.")
-                if task_name in pipeline.tasks and output:
+                upstream = pipeline.tasks.get(task_name)
+                if upstream is not None and output:
+                    # A task that declares its outputs can only be referenced by their keys
+                    if upstream.outputs and output not in upstream.outputs:
+                        raise PipelineFileError(
+                            f"{where}: task {task_name!r} has no declared output {output!r}"
+                        )
                     continue
             raise PipelineFileError(f"{where}: unresolved reference ${{{ref}}}")
 

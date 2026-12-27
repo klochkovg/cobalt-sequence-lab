@@ -41,6 +41,13 @@ def format_structure(pipeline: Pipeline) -> str:
             lines.append(f"    resources: {_inline(task.resources)}")
         if task.scatter:
             lines.append(f"    scatter: {task.scatter}")
+        if task.script:
+            lines.append(f"    script: {task.script}")
+        if task.code is not None:
+            count = len(task.code.splitlines())
+            lines.append(f"    code: {count} line{'' if count == 1 else 's'}")
+        if task.outputs:
+            lines.append(f"    outputs: {_inline(task.outputs)}")
         if task.inputs:
             lines.append(f"    inputs: {_inline(task.inputs)}")
         if task.params:

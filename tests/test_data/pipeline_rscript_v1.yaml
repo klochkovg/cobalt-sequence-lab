@@ -1,0 +1,29 @@
+schema_version: 1
+
+pipeline:
+  name: stats-summary-in-r
+  version: 0.1.0
+  description: Per-record stats in cobalt, then a summary in R.
+
+params:
+  min_length: {type: int, default: 100}
+
+inputs:
+  sequences: {type: fasta}
+
+tasks:
+  stats:
+    type: stats
+    inputs: {file: "${inputs.sequences}"}
+
+  summary:
+    type: rscript
+    script: rscript/summarize.R          # relative to this file
+    inputs: {stats: "${tasks.stats.outputs.table}"}
+    params: {min_length: "${params.min_length}"}
+    outputs: {summary: summary.csv}      # the script must write these
+    # container: bioconductor/bioconductor_docker:RELEASE_3_22   # run in a container instead
+    resources: {cpus: 1, memory: 2GB}
+
+outputs:
+  summary: "${tasks.summary.outputs.summary}"

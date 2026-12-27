@@ -361,7 +361,17 @@ pip install -e .
 - Integration with Nextflow
 - Wider range of input formats (see below)
 - Less dependence on Biopython in the long term (see below)
-- Try to integrate Bioconductor ecosystem, probably running it through containers or some other forms of orchestration
+- R / Bioconductor integration, in two steps:
+  - **Generic `rscript` tasks** (basic version implemented, see [R tasks](#r-tasks-rscript)): a
+    task runs an R script through `Rscript`, locally or in a container, with a file contract
+    (`task.json`, `COBALT_*` environment variables, declared outputs). Next: wire it into the
+    pipeline executor, exchange tables as Parquet (R `arrow`), pin Bioconductor images by release
+    tag and extra packages with `renv.lock`.
+  - **Curated R-backed task types**, chosen with `adapter` as `fold_rna` chooses `viennarna`:
+    e.g. `type: dmr_calling` with `adapter: dss | methylkit | bsseq`, or peak/region annotation
+    with `ChIPseeker` / `annotatr`. The R scripts ship in the package on top of the `rscript`
+    runner, each task type has one output schema whatever the adapter, and each adapter a
+    default container, so users write no R. See `Epigenetics.md`.
 - Some push toward tasks of epigenetics
 
 ## Input formats
@@ -614,6 +624,48 @@ running when the server stopped is marked `failed` ("interrupted: server stopped
 
 Nothing executes runs yet (`POST /api/run` answers 501), so the registry only lists the runs
 already stored.
+
+### R tasks (`rscript`)
+
+A task of type `rscript` runs an R script, so R and Bioconductor tools can be pipeline steps:
+
+```yaml
+  summary:
+    type: rscript
+    script: rscript/summarize.R          # relative to the pipeline file; or inline `code: |`
+    inputs: {stats: "${tasks.stats.outputs.table}"}
+    params: {min_length: "${params.min_length}"}
+    outputs: {summary: summary.csv}      # files the script must write, relative to its workdir
+    container: bioconductor/bioconductor_docker:RELEASE_3_22   # optional
+    resources: {cpus: 1, memory: 2GB}    # docker --cpus / --memory
+```
+
+`pipeline check` validates it: exactly one of `script` and `code` (only on `rscript` tasks),
+output paths that stay in the work directory, and references to a task with declared `outputs`
+must name one of them. Full example: `tests/test_data/pipeline_rscript_v1.yaml`.
+
+The runner (`run_rscript_task` in `src/cobalt/core/pipeline/rscript.py`) runs one task in a work
+directory, with inputs and params already resolved:
+
+- it writes `script.R` and `task.json` (`task`, `inputs`, `params`, `outputs`, `workdir`) and runs
+  `Rscript --vanilla script.R task.json`; stdout and stderr go to `stdout.log` and `stderr.log`
+- the same values are in environment variables, for scripts without a JSON package:
+  `COBALT_TASK_JSON`, `COBALT_WORKDIR`, `COBALT_INPUT_<KEY>`, `COBALT_PARAM_<KEY>`,
+  `COBALT_OUTPUT_<KEY>` (keys upper-cased; non-string params as JSON)
+- without `container` it uses the local `Rscript`; with one, `docker run --rm` as the current
+  user, the work directory mounted at `/cobalt/work` and each input read-only at
+  `/cobalt/inputs/<key>/<file>` (`task.json` and the variables then hold container paths)
+- a nonzero exit status, a timeout or a missing declared output is an error that quotes the end
+  of stderr
+
+```r
+stats <- read.csv(Sys.getenv("COBALT_INPUT_STATS"))
+min_length <- as.numeric(Sys.getenv("COBALT_PARAM_MIN_LENGTH"))
+write.csv(stats[stats$length >= min_length, ], Sys.getenv("COBALT_OUTPUT_SUMMARY"))
+```
+
+Nothing calls the runner yet: it will be the `rscript` step of the pipeline executor once `run`
+is implemented. Its Docker test pulls `r-base`, so it only runs with `COBALT_TEST_DOCKER=1`.
 
 ### Registered pipelines
 
